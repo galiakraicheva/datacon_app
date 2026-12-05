@@ -25,7 +25,8 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Open [Daylist](http://localhost:3000). The default backend URL is
+Open [Daylist](http://127.0.0.1:3000). The frontend development and production
+start commands both bind to IPv4 loopback. The default backend URL is
 `http://127.0.0.1:8000`. Set `TODO_API_ORIGIN` for the frontend before starting
 the development server or running a production build if that URL changes.
 
@@ -42,9 +43,10 @@ for the backend to an absolute path on a writable volume.
 | PATCH | `/api/todos/{id}` | `{"completed":true}` | 200 with the updated todo |
 | DELETE | `/api/todos/{id}` | | 204 with no body |
 
-Each todo has an integer `id`, a trimmed `title` of 1–200 characters, and a
-boolean `completed` flag. New todos start incomplete. The API returns 404 for
-updates and deletes of missing todos and 422 for invalid input.
+Each todo has a positive signed 64-bit integer `id`, a trimmed `title` of 1–200
+characters, and a boolean `completed` flag. New todos start incomplete. The API
+returns 404 for updates and deletes of missing todos and 422 for invalid input,
+including IDs outside that range.
 
 ## Verify
 

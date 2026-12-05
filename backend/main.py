@@ -5,9 +5,11 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Response, status
+from fastapi import Path as PathParam
 from pydantic import BaseModel, StrictBool, StringConstraints
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "todos.sqlite3"
+TodoId = Annotated[int, PathParam(ge=1, le=2**63 - 1)]
 
 
 class TodoCreate(BaseModel):
@@ -64,7 +66,7 @@ def create_app(db_path: Path) -> FastAPI:
         return Todo(**row)
 
     @app.patch("/api/todos/{todo_id}")
-    def update_todo(todo_id: int, update: TodoUpdate) -> Todo:
+    def update_todo(todo_id: TodoId, update: TodoUpdate) -> Todo:
         with database() as connection:
             row = connection.execute(
                 "UPDATE todos SET completed = ? WHERE id = ? RETURNING id, title, completed",
@@ -75,7 +77,7 @@ def create_app(db_path: Path) -> FastAPI:
         return Todo(**row)
 
     @app.delete("/api/todos/{todo_id}", status_code=status.HTTP_204_NO_CONTENT)
-    def delete_todo(todo_id: int) -> Response:
+    def delete_todo(todo_id: TodoId) -> Response:
         with database() as connection:
             deleted = connection.execute("DELETE FROM todos WHERE id = ?", (todo_id,)).rowcount
         if not deleted:

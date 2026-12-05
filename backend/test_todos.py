@@ -67,3 +67,21 @@ class TodoApiTests(unittest.TestCase):
                 response = client.patch(url, json={"completed": True})
                 self.assertEqual(response.status_code, 200)
                 self.assertIs(response.json()["completed"], True)
+
+    def test_update_and_delete_reject_invalid_todo_ids(self):
+        with TestClient(create_app(self.db_path)) as client:
+            for todo_id in (0, -1, 2**63, "not-an-integer"):
+                with self.subTest(todo_id=todo_id):
+                    url = f"/api/todos/{todo_id}"
+                    for response in (
+                        client.patch(url, json={"completed": True}),
+                        client.delete(url),
+                    ):
+                        self.assertEqual(response.status_code, 422)
+                        self.assertEqual(response.json()["detail"][0]["loc"], ["path", "todo_id"])
+
+    def test_largest_valid_todo_id_returns_not_found_for_a_missing_todo(self):
+        with TestClient(create_app(self.db_path)) as client:
+            url = f"/api/todos/{2**63 - 1}"
+            self.assertEqual(client.patch(url, json={"completed": True}).status_code, 404)
+            self.assertEqual(client.delete(url).status_code, 404)
