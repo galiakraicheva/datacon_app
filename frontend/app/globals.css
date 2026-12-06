@@ -388,3 +388,8 @@ h1 {
     border-color: ButtonText;
   }
 }
+
+.brand-link {
+  color: inherit;
+  text-decoration: none;
+}

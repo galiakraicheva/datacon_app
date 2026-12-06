@@ -1,23 +1,36 @@
-# Daylist
+# Daylist for DataCon 2027
 
-Daylist is a single-user todo app. Add todos, mark them complete, reopen them,
-and delete them from a single list. A FastAPI backend stores todos in SQLite.
-The Next.js frontend sends requests to that API through a same-origin rewrite.
+Daylist tracks the conference workbook in eight editable views. The overview
+summarizes weekly tasks, passes issued and the cash budget. The original
+personal todo list is available at `/todos`.
 
 ## Run locally
 
-Install uv, Bun, and Node.js 20.9 or later. uv can install Python 3.15 for you.
-Run the backend and frontend in separate terminals from the repository root.
+Install uv, Bun and Node.js 20.9 or later. uv can install Python 3.15 for you.
 
 **Backend**
 
 ```sh
 cd backend
 uv sync --locked
+uv run --locked python -m seed_event "/path/to/your/private-workbook.xlsx"
 uv run --locked uvicorn main:app --reload
 ```
 
+The import is optional for an empty workspace. Run it once per database with
+the original workbook layout. Keep the workbook outside the repository. The
+import and its completion marker are saved in one transaction. Running the
+command again against the same database leaves your edits and deletions in place.
+
+SQLite stores data in `backend/data/todos.sqlite3` by default. Keep that file
+between restarts. To store it elsewhere, set `TODO_DB_PATH` to an absolute path
+on a writable volume before importing and starting the backend. You can also
+pass `--db /path/to/data.sqlite3` to the import command. The importer adds event
+data to the existing database while preserving personal todos.
+
 **Frontend**
+
+In a second terminal from the repository root:
 
 ```sh
 cd frontend
@@ -25,33 +38,31 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Open [Daylist](http://127.0.0.1:3000). The frontend development and production
-start commands both bind to IPv4 loopback. The default backend URL is
-`http://127.0.0.1:8000`. Set `TODO_API_ORIGIN` for the frontend before starting
-the development server or running a production build if that URL changes.
+Open [the planning workspace](http://127.0.0.1:3000). Both servers bind to IPv4
+loopback by default. Set `TODO_API_ORIGIN` before starting or building the
+frontend to change the backend origin from `http://127.0.0.1:8000`.
 
-SQLite creates `backend/data/todos.sqlite3` on first startup. Keep that file
-to retain todos between restarts. To store it elsewhere, set `TODO_DB_PATH`
-for the backend to an absolute path on a writable volume.
+### Using the workspace
+
+- Use **Manage owners** to add names or rename an existing owner. You can
+  assign multiple owners to a record from its editor.
+- Weekly Agenda and Post Event each support task filters, including overdue
+  tasks and tasks due on a selected date. Completing and reopening a task
+  restores its previous status when one was recorded.
+- Ticket checkpoints use cumulative actuals. The overview uses the highest
+  reported count in each pass category. Blank amounts and checkpoint inputs
+  remain blank in their records.
+- Budget totals use the planned and actual amounts in the Income and Expense
+  lines. The net is income minus expenses.
 
 ## API
 
-| Method | Path | JSON request | Success |
-| --- | --- | --- | --- |
-| GET | `/api/todos` | | 200 with todos in creation order |
-| POST | `/api/todos` | `{"title":"Buy milk"}` | 201 with the new todo |
-| PATCH | `/api/todos/{id}` | `{"completed":true}` | 200 with the updated todo |
-| DELETE | `/api/todos/{id}` | | 204 with no body |
-
-Each todo has a positive signed 64-bit integer `id`, a trimmed `title` of 1–200
-characters, and a boolean `completed` flag. New todos start incomplete. The API
-returns 404 for updates and deletes of missing todos and 422 for invalid input,
-including IDs outside that range.
+The frontend proxies `/api/event` and `/api/todos` to FastAPI. Visit
+[the OpenAPI documentation](http://127.0.0.1:8000/docs) while the backend is
+running. The original todo endpoints and response fields remain available.
 
 ## Verify
 
-- In `backend/`, run `uv run --locked python -m unittest -v`.
+- In `backend/`, run `uv run --locked python -m unittest -v`. The import tests
+  generate a synthetic workbook and use a temporary SQLite database.
 - In `frontend/`, run `bun run typecheck` and `bun run build`.
-- In the browser, create and complete a todo, restart the backend, then reload
-  and check that it stays complete. Reopen it, delete it, and reload again to
-  confirm the deletion persists.

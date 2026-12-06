@@ -6,6 +6,10 @@ const config: NextConfig = {
   async rewrites() {
     return [
       {
+        source: "/api/event/:path*",
+        destination: `${apiOrigin}/api/event/:path*`,
+      },
+      {
         source: "/api/todos/:path*",
         destination: `${apiOrigin}/api/todos/:path*`,
       },

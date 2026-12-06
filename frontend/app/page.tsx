@@ -1,254 +1,190 @@
 "use client";
 
-import { AlertCircle, Check, ListChecks, Plus, Trash2 } from "lucide-react";
+import { ListChecks, UserRoundCog } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { recordNames, recordsPath, request, sections } from "./event-data";
+import type { Area, EditorState, EventData, EventRecord, Section, Snapshot } from "./event-data";
+import { Dialog, OwnerEditor, RecordEditor } from "./event-editor";
+import type { Save } from "./event-editor";
+import { AddButton, BudgetTotals, Overview, RecordList, TaskView, TicketGuidance } from "./event-views";
+import "./event.css";
 
-type Todo = {
-  id: number;
-  title: string;
-  completed: boolean;
-};
-
-const api = "/api/todos";
-const titleLimit = 200;
-
-async function request(path: string, options?: RequestInit) {
-  const response = await fetch(path, { ...options, cache: "no-store" });
-  if (!response.ok) {
-    throw new Error(`Todo API returned ${response.status}`);
-  }
-  return response;
-}
-
-export default function TodoPage() {
-  const [todos, setTodos] = useState<Todo[]>([]);
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const [title, setTitle] = useState("");
-  const [titleError, setTitleError] = useState("");
+export default function DataConPage() {
+  const [active, setActive] = useState<Section>("overview");
+  const [data, setData] = useState<EventData | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [manageOwners, setManageOwners] = useState(false);
+  const [deletion, setDeletion] = useState<{ area: Area; record: EventRecord } | null>(null);
+  const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [deleteError, setDeleteError] = useState("");
   const [announcement, setAnnouncement] = useState("");
-  const [pending, setPending] = useState<"add" | "update" | "delete" | null>(null);
-  const titleInput = useRef<HTMLInputElement>(null);
-  const completed = todos.filter((todo) => todo.completed).length;
-  const ready = loadState === "ready";
-  const busy = pending !== null;
+  const mainHeading = useRef<HTMLHeadingElement>(null);
+  const saving = useRef(false);
+
+  useEffect(() => {
+    function readSection() {
+      const hash = window.location.hash.slice(1);
+      const section = Object.hasOwn(sections, hash) ? hash as Section : "overview";
+      setActive(section);
+      setActionError("");
+    }
+    readSection();
+    window.addEventListener("hashchange", readSection);
+    return () => window.removeEventListener("hashchange", readSection);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
-
-    async function loadTodos() {
-      try {
-        const response = await request(api, { signal: controller.signal });
-        const items: Todo[] = await response.json();
-        if (controller.signal.aborted) return;
-        setTodos(items);
-        setLoadState("ready");
-      } catch {
-        if (!controller.signal.aborted) setLoadState("error");
-      }
-    }
-
-    void loadTodos();
+    request<EventData>("/api/event", { signal: controller.signal }).then(
+      (event) => { if (!controller.signal.aborted) setData(event); },
+      () => { if (!controller.signal.aborted) setLoadError(true); },
+    );
     return () => controller.abort();
-  }, [loadAttempt]);
+  }, [attempt]);
 
-  function retryLoad() {
-    titleInput.current?.focus();
-    setLoadState("loading");
-    setLoadAttempt((attempt) => attempt + 1);
-  }
-
-  async function addTodo(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!ready || busy) return;
-    const form = event.currentTarget;
-
-    const trimmed = title.trim();
-    if (trimmed.length === 0 || [...trimmed].length > titleLimit) {
-      setTitleError(trimmed ? `Use ${titleLimit} characters or fewer.` : "Enter a todo title.");
-      titleInput.current?.focus();
-      return;
-    }
-
-    setTitleError("");
-    setActionError("");
-    setAnnouncement("Adding todo…");
-    setPending("add");
+  const save: Save = async (path, method, body, message = "Changes saved.") => {
+    if (saving.current) throw new Error("Wait for the current change to save and try again.");
+    saving.current = true;
+    setAnnouncement("");
     try {
-      const response = await request(api, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: trimmed }),
+      const snapshot = await request<Snapshot>(path, {
+        method,
+        ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
       });
-      const todo: Todo = await response.json();
-      setTodos((items) => [...items, todo]);
-      setTitle("");
-      setAnnouncement(`Added ${todo.title}.`);
-      if (form.contains(document.activeElement)) titleInput.current?.focus();
-    } catch {
-      setAnnouncement("");
-      setActionError("Couldn’t add the todo. Try again.");
+      setData((current) => current && { fields: current.fields, ...snapshot });
+      setAnnouncement(message);
     } finally {
-      setPending(null);
+      saving.current = false;
+    }
+  };
+
+  function navigate() {
+    window.scrollTo(0, 0);
+  }
+
+  function remove(area: Area, record: EventRecord) {
+    setDeleteError("");
+    setDeletion({ area, record });
+  }
+
+  async function confirmDelete() {
+    if (!deletion || pending) return;
+    setPending(true);
+    setDeleteError("");
+    try {
+      await save(recordsPath(deletion.area, deletion.record.id), "DELETE", undefined, "Record deleted.");
+      setDeletion(null);
+      requestAnimationFrame(() => mainHeading.current?.focus());
+    } catch (error) {
+      setDeleteError((error as Error).message);
+    } finally {
+      setPending(false);
     }
   }
 
-  async function updateTodo(todo: Todo, checked: boolean) {
-    if (busy) return;
-    setPending("update");
+  async function toggle(area: "weekly" | "post", record: EventRecord) {
+    if (pending) return;
+    setPending(true);
     setActionError("");
-    setAnnouncement("Saving todo…");
-
+    const completed = record.data.status !== "Done";
     try {
-      const response = await request(`${api}/${todo.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ completed: checked }),
+      await save(
+        recordsPath(area, record.id), "PATCH", { completed }, completed ? "Task completed." : "Task reopened.",
+      );
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) mainHeading.current?.focus();
       });
-      const updated: Todo = await response.json();
-      setTodos((items) => items.map((item) => item.id === updated.id ? updated : item));
-      setAnnouncement(checked ? `Completed ${todo.title}.` : `Reopened ${todo.title}.`);
-    } catch {
-      setAnnouncement("");
-      setActionError("Couldn’t save the change. Try again.");
+    } catch (error) {
+      setActionError((error as Error).message);
     } finally {
-      setPending(null);
-    }
-  }
-
-  async function deleteTodo(todo: Todo, index: number) {
-    if (busy) return;
-    setPending("delete");
-    setActionError("");
-    setAnnouncement("Deleting todo…");
-
-    try {
-      await request(`${api}/${todo.id}`, { method: "DELETE" });
-      if (document.activeElement?.id === `delete-${todo.id}`) {
-        const neighbor = todos[index + 1] ?? todos[index - 1];
-        const neighborButton = neighbor && document.getElementById(`delete-${neighbor.id}`);
-        (neighborButton || titleInput.current)?.focus();
-      }
-      setTodos((items) => items.filter((item) => item.id !== todo.id));
-      setAnnouncement(`Deleted ${todo.title}.`);
-    } catch {
-      setAnnouncement("");
-      setActionError("Couldn’t delete the todo. Try again.");
-    } finally {
-      setPending(null);
+      setPending(false);
     }
   }
 
   return (
-    <>
-      <header className="site-header">
-        <div className="wordmark">
-          <span className="brand-icon"><ListChecks size={21} aria-hidden="true" /></span>
-          Daylist
+    <div className="event-shell">
+      <a className="skip-link" href="#event-main" onClick={(event) => {
+        event.preventDefault();
+        mainHeading.current?.focus();
+      }}>Skip to content</a>
+      <aside className="event-sidebar">
+        <a className="event-brand" href="#overview" onClick={navigate}>
+          <span className="brand-icon"><ListChecks size={22} aria-hidden="true" /></span>
+          <span>DataCon 2027</span>
+        </a>
+        <nav className="event-nav" aria-label="Event areas">
+          {Object.entries(sections).map(([key, { label, icon: Icon }]) => (
+            <a key={key} href={`#${key}`} aria-current={active === key ? "page" : undefined} onClick={navigate}>
+              <Icon size={18} aria-hidden="true" /> {label}
+            </a>
+          ))}
+        </nav>
+        <div className="event-sidebar-footer">
+          <button type="button" disabled={!data} onClick={() => setManageOwners(true)}>
+            <UserRoundCog size={18} aria-hidden="true" /> Manage owners
+          </button>
+          <Link href="/todos"><ListChecks size={18} aria-hidden="true" /> Personal todos</Link>
         </div>
-      </header>
+      </aside>
 
-      <main className="workspace">
-        <h1>Your todos<span className="heading-period">.</span></h1>
-
-        <form className="composer" onSubmit={addTodo}>
-          <label htmlFor="todo-title">New todo</label>
-          <div className="composer-row">
-            <input
-              id="todo-title"
-              ref={titleInput}
-              placeholder="What needs doing?"
-              value={title}
-              onChange={(event) => {
-                setTitle(event.target.value);
-                setTitleError("");
-              }}
-              dir="auto"
-              autoComplete="off"
-              readOnly={pending === "add"}
-              aria-invalid={Boolean(titleError)}
-              aria-describedby={titleError ? "title-error" : undefined}
-            />
-            <button type="submit" className="primary-button" aria-disabled={!ready || busy}>
-              <Plus size={19} aria-hidden="true" />
-              {pending === "add" ? "Adding…" : "Add todo"}
-            </button>
-          </div>
-          {titleError && <p className="field-error" id="title-error" role="alert">{titleError}</p>}
-        </form>
-
-        {actionError && (
-          <p className="action-error" role="alert">
-            <AlertCircle size={18} aria-hidden="true" /> {actionError}
-          </p>
-        )}
+      <main className="event-main" id="event-main">
+        <div className="event-heading">
+          <h1 tabIndex={-1} ref={mainHeading}>{sections[active].label}</h1>
+          {data && active !== "overview" && <AddButton area={active} edit={setEditor} />}
+        </div>
         <p className="sr-only" role="status">{announcement}</p>
-
-        <section className="todo-card" aria-labelledby="list-heading">
-          <div className="list-heading">
-            <h2 id="list-heading">Task list</h2>
-            {ready && <p>{completed} of {todos.length} complete</p>}
+        {actionError && <p className="action-error" role="alert">{actionError}</p>}
+        {loadError ? (
+          <div className="event-empty">
+            <p role="alert">Couldn’t load the event workspace.</p>
+            <button type="button" className="event-button secondary" onClick={() => {
+              setLoadError(false);
+              setAttempt((value) => value + 1);
+            }}>Try again</button>
           </div>
-
-          {loadState === "loading" && (
-            <div className="list-state" role="status">
-              <span className="spinner" aria-hidden="true" />
-              <p>Loading your todos…</p>
-            </div>
-          )}
-
-          {loadState === "error" && (
-            <div className="list-state">
-              <span className="state-icon"><AlertCircle size={24} aria-hidden="true" /></span>
-              <p className="state-title" role="alert">Couldn’t load your todos.</p>
-              <button type="button" className="retry-button" onClick={retryLoad}>Try again</button>
-            </div>
-          )}
-
-          {ready && todos.length === 0 && (
-            <div className="list-state" role="status">
-              <span className="state-icon"><ListChecks size={25} aria-hidden="true" /></span>
-              <p className="state-title">No todos yet</p>
-              <p>Add your first todo above.</p>
-            </div>
-          )}
-
-          {ready && todos.length > 0 && (
-            <ul className="todo-list">
-              {todos.map((todo, index) => (
-                <li key={todo.id} className="todo-row">
-                  <label className="todo-label">
-                    <span className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={todo.completed}
-                        aria-disabled={busy}
-                        onChange={(event) => void updateTodo(todo, event.currentTarget.checked)}
-                      />
-                      <Check size={15} strokeWidth={2.8} aria-hidden="true" />
-                    </span>
-                    <span className={todo.completed ? "todo-title completed" : "todo-title"} dir="auto">
-                      {todo.title}
-                    </span>
-                  </label>
-                  <button
-                    type="button"
-                    id={`delete-${todo.id}`}
-                    className="delete-button"
-                    aria-label={`Delete ${todo.title}`}
-                    aria-disabled={busy}
-                    onClick={() => void deleteTodo(todo, index)}
-                  >
-                    <Trash2 size={18} aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        ) : !data ? (
+          <p className="event-empty" role="status">Loading event workspace…</p>
+        ) : active === "overview" ? (
+          <Overview data={data} edit={setEditor} />
+        ) : active === "weekly" || active === "post" ? (
+          <TaskView key={active} data={data} area={active} edit={setEditor} busy={pending}
+            remove={(record) => remove(active, record)} toggle={(record) => void toggle(active, record)} />
+        ) : (
+          <>
+            {active === "budget" && (
+              <section className="event-panel" aria-labelledby="cash-totals">
+                <h2 id="cash-totals">Cash budget totals</h2>
+                <BudgetTotals budget={data.summary.budget} />
+              </section>
+            )}
+            {active === "tickets" && <TicketGuidance data={data} edit={setEditor} />}
+            <RecordList key={active} records={data.records[active]} fields={data.fields[active]}
+              area={active} owners={data.owners} edit={setEditor} remove={(record) => remove(active, record)} busy={pending} />
+          </>
+        )}
       </main>
-    </>
+
+      {editor && data && <RecordEditor editor={editor} fields={data.fields[editor.area]} owners={data.owners}
+        save={save} close={() => setEditor(null)} />}
+      {manageOwners && data && <OwnerEditor owners={data.owners} save={save} close={() => setManageOwners(false)} />}
+      {deletion && (
+        <Dialog title={`Delete ${recordNames[deletion.area]}?`} busy={pending} onClose={() => setDeletion(null)}>
+          <div className="event-form">
+            <p className="delete-title">{deletion.record.data.title}</p>
+            {deleteError && <p className="action-error" role="alert">{deleteError}</p>}
+            <div className="dialog-actions">
+              <button type="button" className="event-button secondary" disabled={pending} onClick={() => setDeletion(null)}>Cancel</button>
+              <button type="button" className="event-button destructive" disabled={pending} onClick={() => void confirmDelete()}>
+                {pending ? "Deleting…" : "Delete"}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+    </div>
   );
 }
