@@ -1,13 +1,13 @@
 "use client";
 
 import { X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { recordNames, recordsPath } from "./event-data";
 import type { EditorState, Field, Owner, Values } from "./event-data";
 
 export type Save = (
-  path: string, method: string, body?: Record<string, Values[string] | boolean>, message?: string,
+  path: string, method: string, body?: Values | { changes: Values } | { completed: boolean }, message?: string,
 ) => Promise<void>;
 
 export function Dialog({
@@ -17,7 +17,7 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
     return () => dialog?.close();
@@ -80,7 +80,8 @@ export function RecordEditor({ editor, fields, owners, save, close }: {
   editor: EditorState; fields: Field[]; owners: Owner[]; save: Save; close: () => void;
 }) {
   const { area, record } = editor;
-  const [values, setValues] = useState<Values>(record?.data ?? {});
+  const [draft, setDraft] = useState<Values>({});
+  const values = { ...record?.data, ...draft };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const itemName = recordNames[area];
@@ -90,7 +91,16 @@ export function RecordEditor({ editor, fields, owners, save, close }: {
     setBusy(true);
     setError("");
     try {
-      await save(recordsPath(area, record?.id), record ? "PUT" : "POST", values);
+      if (record) {
+        const changes = Object.fromEntries(Object.entries(draft).filter(
+          ([key, value]) => JSON.stringify(value) !== JSON.stringify(record.data[key]),
+        ));
+        if (Object.keys(changes).length) {
+          await save(recordsPath(area, record.id), "PATCH", { changes });
+        }
+      } else {
+        await save(recordsPath(area), "POST", draft);
+      }
       close();
     } catch (error) {
       setError((error as Error).message);
@@ -106,7 +116,7 @@ export function RecordEditor({ editor, fields, owners, save, close }: {
           <legend className="sr-only">{itemName} fields</legend>
           {fields.map((field) => {
             const { key, kind, label, required, choices } = field;
-            const update = (value: Values[string]) => setValues((current) => ({ ...current, [key]: value }));
+            const update = (value: Values[string]) => setDraft((current) => ({ ...current, [key]: value }));
             const current = values[key];
             const value = typeof current === "string" || typeof current === "number" ? current : "";
             const id = `editor-${key}`;

@@ -21,6 +21,8 @@ The import is optional for an empty workspace. Run it once per database with
 the original workbook layout. Keep the workbook outside the repository. The
 import and its completion marker are saved in one transaction. Running the
 command again against the same database leaves your edits and deletions in place.
+If you enter attendance targets before the import, the workbook fills the empty
+target fields and keeps the values you entered.
 
 SQLite stores data in `backend/data/todos.sqlite3` by default. Keep that file
 between restarts. To store it elsewhere, set `TODO_DB_PATH` to an absolute path

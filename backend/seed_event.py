@@ -12,7 +12,7 @@ from zipfile import BadZipFile
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from event import init_event, insert_record
+from event import init_event, insert_record, merge_attendance_targets
 from event_schema import clean_record
 from main import DEFAULT_DB_PATH
 
@@ -102,7 +102,11 @@ class WorkbookImport:
 
     def overview(self, sheet):
         targets = {key: cell_value(sheet.cell(row, 2).value) for row, key in enumerate(TARGET_KEYS, 4)}
-        self.add("targets", targets, sheet.title)
+        try:
+            defaults = clean_record("targets", targets, set())
+        except ValueError as error:
+            raise ValueError(f"{sheet.title}: {error}") from error
+        merge_attendance_targets(self.connection, defaults)
         for row in range(26, 29):
             duration, title = (sheet.cell(row, col).value for col in (1, 2))
             match = re.fullmatch(r"(\d+) min", str(duration))

@@ -39,6 +39,7 @@ def create_app(db_path: Path) -> FastAPI:
     async def lifespan(_: FastAPI):
         db_path.parent.mkdir(parents=True, exist_ok=True)
         with database() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS todos (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,

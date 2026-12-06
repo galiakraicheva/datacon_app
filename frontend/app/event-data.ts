@@ -57,7 +57,7 @@ export type Summary = {
 export type Snapshot = { records: Record<Area, EventRecord[]>; owners: Owner[]; summary: Summary };
 export type EventData = Snapshot & { fields: Record<Area, Field[]> };
 export type EditorState = { area: Area; record?: EventRecord };
-export type EditRecord = (editor: EditorState) => void;
+export type EditRecord = (editor: EditorState, opener: HTMLButtonElement) => void;
 
 export const numberFormat = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 export const euro = new Intl.NumberFormat("en", { style: "currency", currency: "EUR" });

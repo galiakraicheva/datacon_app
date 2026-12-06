@@ -2,7 +2,7 @@
 
 import { Check, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useState } from "react";
-import type { ReactNode } from "react";
+import type { MouseEventHandler, ReactNode } from "react";
 import {
   euro, numberFormat, recordNames, showValue,
 } from "./event-data";
@@ -39,13 +39,13 @@ export function BudgetTotals({ budget }: { budget: Summary["budget"] }) {
 
 export function AddButton({ area, edit }: { area: Area; edit: EditRecord }) {
   return (
-    <button className="event-button" type="button" onClick={() => edit({ area })}>
+    <button className="event-button" type="button" onClick={(event) => edit({ area }, event.currentTarget)}>
       <Plus size={17} aria-hidden="true" /> Add {recordNames[area]}
     </button>
   );
 }
 
-function EditButton({ label, onClick }: { label: string; onClick: () => void }) {
+function EditButton({ label, onClick }: { label: string; onClick: MouseEventHandler<HTMLButtonElement> }) {
   return (
     <button type="button" className="event-icon" aria-label={`Edit ${label}`} onClick={onClick}>
       <Pencil size={17} aria-hidden="true" />
@@ -69,7 +69,7 @@ function NotesPanel({ area, title, records, edit }: {
             <li key={record.id}>
               {area === "meeting" && <span className="duration">{record.data.minutes != null ? `${record.data.minutes} min` : "—"}</span>}
               <p>{String(record.data.title)}</p>
-              <EditButton label={String(record.data.title)} onClick={() => edit({ area, record })} />
+              <EditButton label={String(record.data.title)} onClick={(event) => edit({ area, record }, event.currentTarget)} />
             </li>
           ))}
         </ul>
@@ -85,7 +85,7 @@ function AttendanceTargets({ data, edit }: { data: EventData; edit: EditRecord }
       <div className="panel-heading">
         <h2 id="attendance-targets">Attendance targets</h2>
         {target
-          ? <EditButton label="attendance targets" onClick={() => edit({ area: "targets", record: target })} />
+          ? <EditButton label="attendance targets" onClick={(event) => edit({ area: "targets", record: target }, event.currentTarget)} />
           : <AddButton area="targets" edit={edit} />}
       </div>
       <ValuesList items={data.fields.targets.map((field) => [field.label, showValue(target?.data[field.key], field)])} />
@@ -159,7 +159,8 @@ function localDateKey() {
 }
 
 export function TaskView({ data, area, edit, remove, toggle, busy }: {
-  data: EventData; area: "weekly" | "post"; edit: EditRecord; remove: (record: EventRecord) => void;
+  data: EventData; area: "weekly" | "post"; edit: EditRecord;
+  remove: (record: EventRecord, opener: HTMLButtonElement) => void;
   toggle: (record: EventRecord) => void; busy: boolean;
 }) {
   const [filters, setFilters] = useState<Filters>({});
@@ -258,7 +259,8 @@ const previewFields: Partial<Record<Area, string[]>> = {
 
 export function RecordList({ records, fields, area, owners, edit, remove, toggle, busy, empty }: {
   records: EventRecord[]; fields: Field[]; area: Area; owners: Owner[]; edit: EditRecord;
-  remove: (record: EventRecord) => void; toggle?: (record: EventRecord) => void; busy: boolean; empty?: string;
+  remove: (record: EventRecord, opener: HTMLButtonElement) => void;
+  toggle?: (record: EventRecord) => void; busy: boolean; empty?: string;
 }) {
   if (!records.length) return <p className="event-empty">{empty ?? "No records yet."}</p>;
   const preview = previewFields[area] ?? [];
@@ -314,8 +316,9 @@ export function RecordList({ records, fields, area, owners, edit, remove, toggle
                 </div>
               </div>
               <div className="record-actions">
-                <EditButton label={title} onClick={() => edit({ area, record })} />
-                <button type="button" className="event-icon danger" aria-label={`Delete ${title}`} onClick={() => remove(record)}>
+                <EditButton label={title} onClick={(event) => edit({ area, record }, event.currentTarget)} />
+                <button type="button" className="event-icon danger" aria-label={`Delete ${title}`}
+                  onClick={(event) => remove(record, event.currentTarget)}>
                   <Trash2 size={17} aria-hidden="true" />
                 </button>
               </div>

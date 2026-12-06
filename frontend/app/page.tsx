@@ -2,7 +2,7 @@
 
 import { ListChecks, UserRoundCog } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { recordNames, recordsPath, request, sections } from "./event-data";
 import type { Area, EditorState, EventData, EventRecord, Section, Snapshot } from "./event-data";
 import { Dialog, OwnerEditor, RecordEditor } from "./event-editor";
@@ -23,7 +23,17 @@ export default function DataConPage() {
   const [deleteError, setDeleteError] = useState("");
   const [announcement, setAnnouncement] = useState("");
   const mainHeading = useRef<HTMLHeadingElement>(null);
+  const dialogOpener = useRef<HTMLButtonElement>(null);
   const saving = useRef(false);
+  const dialogOpen = Boolean(editor || manageOwners || deletion);
+
+  useLayoutEffect(() => {
+    if (dialogOpen || !dialogOpener.current) return;
+    const opener = dialogOpener.current;
+    dialogOpener.current = null;
+    if (opener.isConnected && !opener.disabled) opener.focus({ preventScroll: true });
+    else mainHeading.current?.focus();
+  }, [dialogOpen]);
 
   useEffect(() => {
     function readSection() {
@@ -66,7 +76,19 @@ export default function DataConPage() {
     window.scrollTo(0, 0);
   }
 
-  function remove(area: Area, record: EventRecord) {
+  function openEditor(nextEditor: EditorState, opener: HTMLButtonElement) {
+    dialogOpener.current = opener;
+    setEditor(nextEditor);
+  }
+
+  function closeDialog() {
+    setEditor(null);
+    setManageOwners(false);
+    setDeletion(null);
+  }
+
+  function remove(area: Area, record: EventRecord, opener: HTMLButtonElement) {
+    dialogOpener.current = opener;
     setDeleteError("");
     setDeletion({ area, record });
   }
@@ -77,8 +99,7 @@ export default function DataConPage() {
     setDeleteError("");
     try {
       await save(recordsPath(deletion.area, deletion.record.id), "DELETE", undefined, "Record deleted.");
-      setDeletion(null);
-      requestAnimationFrame(() => mainHeading.current?.focus());
+      closeDialog();
     } catch (error) {
       setDeleteError((error as Error).message);
     } finally {
@@ -124,7 +145,10 @@ export default function DataConPage() {
           ))}
         </nav>
         <div className="event-sidebar-footer">
-          <button type="button" disabled={!data} onClick={() => setManageOwners(true)}>
+          <button type="button" disabled={!data} onClick={(event) => {
+            dialogOpener.current = event.currentTarget;
+            setManageOwners(true);
+          }}>
             <UserRoundCog size={18} aria-hidden="true" /> Manage owners
           </button>
           <Link href="/todos"><ListChecks size={18} aria-hidden="true" /> Personal todos</Link>
@@ -134,7 +158,7 @@ export default function DataConPage() {
       <main className="event-main" id="event-main">
         <div className="event-heading">
           <h1 tabIndex={-1} ref={mainHeading}>{sections[active].label}</h1>
-          {data && active !== "overview" && <AddButton area={active} edit={setEditor} />}
+          {data && active !== "overview" && <AddButton area={active} edit={openEditor} />}
         </div>
         <p className="sr-only" role="status">{announcement}</p>
         {actionError && <p className="action-error" role="alert">{actionError}</p>}
@@ -149,10 +173,10 @@ export default function DataConPage() {
         ) : !data ? (
           <p className="event-empty" role="status">Loading event workspace…</p>
         ) : active === "overview" ? (
-          <Overview data={data} edit={setEditor} />
+          <Overview data={data} edit={openEditor} />
         ) : active === "weekly" || active === "post" ? (
-          <TaskView key={active} data={data} area={active} edit={setEditor} busy={pending}
-            remove={(record) => remove(active, record)} toggle={(record) => void toggle(active, record)} />
+          <TaskView key={active} data={data} area={active} edit={openEditor} busy={pending}
+            remove={(record, opener) => remove(active, record, opener)} toggle={(record) => void toggle(active, record)} />
         ) : (
           <>
             {active === "budget" && (
@@ -161,23 +185,24 @@ export default function DataConPage() {
                 <BudgetTotals budget={data.summary.budget} />
               </section>
             )}
-            {active === "tickets" && <TicketGuidance data={data} edit={setEditor} />}
+            {active === "tickets" && <TicketGuidance data={data} edit={openEditor} />}
             <RecordList key={active} records={data.records[active]} fields={data.fields[active]}
-              area={active} owners={data.owners} edit={setEditor} remove={(record) => remove(active, record)} busy={pending} />
+              area={active} owners={data.owners} edit={openEditor}
+              remove={(record, opener) => remove(active, record, opener)} busy={pending} />
           </>
         )}
       </main>
 
       {editor && data && <RecordEditor editor={editor} fields={data.fields[editor.area]} owners={data.owners}
-        save={save} close={() => setEditor(null)} />}
-      {manageOwners && data && <OwnerEditor owners={data.owners} save={save} close={() => setManageOwners(false)} />}
+        save={save} close={closeDialog} />}
+      {manageOwners && data && <OwnerEditor owners={data.owners} save={save} close={closeDialog} />}
       {deletion && (
-        <Dialog title={`Delete ${recordNames[deletion.area]}?`} busy={pending} onClose={() => setDeletion(null)}>
+        <Dialog title={`Delete ${recordNames[deletion.area]}?`} busy={pending} onClose={closeDialog}>
           <div className="event-form">
             <p className="delete-title">{deletion.record.data.title}</p>
             {deleteError && <p className="action-error" role="alert">{deleteError}</p>}
             <div className="dialog-actions">
-              <button type="button" className="event-button secondary" disabled={pending} onClick={() => setDeletion(null)}>Cancel</button>
+              <button type="button" className="event-button secondary" disabled={pending} onClick={closeDialog}>Cancel</button>
               <button type="button" className="event-button destructive" disabled={pending} onClick={() => void confirmDelete()}>
                 {pending ? "Deleting…" : "Delete"}
               </button>

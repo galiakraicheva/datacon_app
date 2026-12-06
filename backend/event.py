@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path
-from pydantic import BaseModel, StrictBool, StringConstraints
+from pydantic import BaseModel, ConfigDict, StrictBool, StringConstraints
 
 from event_schema import FIELDS, MAX_ID, clean_record
 
@@ -16,7 +16,13 @@ RecordId = Annotated[int, Path(ge=1, le=MAX_ID)]
 
 
 class Completion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     completed: StrictBool
+
+
+class RecordChanges(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    changes: dict
 
 
 class OwnerName(BaseModel):
@@ -46,6 +52,10 @@ def init_event(connection):
     connection.execute("""
         CREATE TABLE IF NOT EXISTS event_imports (source TEXT PRIMARY KEY)
     """)
+    merge_attendance_targets(connection)
+    connection.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS event_one_target ON event_records (area) WHERE area = 'targets'
+    """)
 
 
 def insert_record(connection, area, data, kind="record"):
@@ -53,6 +63,31 @@ def insert_record(connection, area, data, kind="record"):
         "INSERT INTO event_records (area, kind, data) VALUES (?, ?, ?)",
         (area, kind, json.dumps(data, ensure_ascii=False)),
     )
+
+
+def merge_attendance_targets(connection, defaults=None):
+    rows = connection.execute(
+        "SELECT id, data FROM event_records WHERE area = 'targets' ORDER BY id",
+    ).fetchall()
+    if not rows:
+        if defaults is not None:
+            insert_record(connection, "targets", defaults)
+        return
+    if len(rows) == 1 and defaults is None:
+        return
+
+    # Earlier rows contain pre-import entries and take precedence over seeded values.
+    values = dict(defaults or {})
+    for _, data in reversed(rows):
+        for key, value in json.loads(data).items():
+            if value is not None or key not in values:
+                values[key] = value
+    target_id = rows[0][0]
+    connection.execute(
+        "UPDATE event_records SET data = ? WHERE id = ?", (json.dumps(values), target_id),
+    )
+    if len(rows) > 1:
+        connection.execute("DELETE FROM event_records WHERE area = 'targets' AND id != ?", (target_id,))
 
 
 def checkpoint(data):
@@ -117,7 +152,18 @@ def get_record(connection, area, record_id):
     ).fetchone()
     if row is None:
         raise HTTPException(404, "Record not found.")
-    return row
+    return json.loads(row["data"]), row["previous_status"]
+
+
+def store_record(connection, record_id, original, data, previous):
+    old_status = original.get("status")
+    new_status = data.get("status")
+    if old_status != new_status:
+        previous = json.dumps(old_status) if new_status == "Done" else None
+    connection.execute(
+        "UPDATE event_records SET data = ?, previous_status = ? WHERE id = ?",
+        (json.dumps(data, ensure_ascii=False), previous, record_id),
+    )
 
 
 def validated_record(connection, area, body):
@@ -152,37 +198,27 @@ def event_router(database):
     def edit_record(area: Area, record_id: RecordId, body: dict):
         with database() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            row = get_record(connection, area, record_id)
+            original, previous = get_record(connection, area, record_id)
             data = validated_record(connection, area, body)
-            previous = row["previous_status"]
-            if area in ("weekly", "post"):
-                old_status = json.loads(row["data"])["status"]
-                if old_status != data["status"]:
-                    previous = json.dumps(old_status) if data["status"] == "Done" else None
-            connection.execute(
-                "UPDATE event_records SET data = ?, previous_status = ? WHERE id = ?",
-                (json.dumps(data, ensure_ascii=False), previous, record_id),
-            )
+            store_record(connection, record_id, original, data, previous)
             return snapshot(connection)
 
     @router.patch("/records/{area}/{record_id}")
-    def complete_task(area: Literal["weekly", "post"], record_id: RecordId, change: Completion):
+    def patch_record(area: Area, record_id: RecordId, body: Completion | RecordChanges):
+        if isinstance(body, Completion) and area not in ("weekly", "post"):
+            raise HTTPException(422, "Only tasks can be completed or reopened.")
         with database() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            row = get_record(connection, area, record_id)
-            data = json.loads(row["data"])
-            if (data["status"] == "Done") != change.completed:
-                if change.completed:
-                    previous = json.dumps(data["status"])
-                    data["status"] = "Done"
+            original, previous = get_record(connection, area, record_id)
+            if isinstance(body, RecordChanges):
+                data = validated_record(connection, area, original | body.changes)
+                store_record(connection, record_id, original, data, previous)
+            elif (original["status"] == "Done") != body.completed:
+                if body.completed:
+                    new_status = "Done"
                 else:
-                    previous = None
-                    saved = row["previous_status"]
-                    data["status"] = json.loads(saved) if saved is not None else "Not started"
-                connection.execute(
-                    "UPDATE event_records SET data = ?, previous_status = ? WHERE id = ?",
-                    (json.dumps(data, ensure_ascii=False), previous, record_id),
-                )
+                    new_status = json.loads(previous) if previous is not None else "Not started"
+                store_record(connection, record_id, original, original | {"status": new_status}, previous)
             return snapshot(connection)
 
     @router.delete("/records/{area}/{record_id}")

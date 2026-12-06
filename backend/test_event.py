@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import unittest
 from contextlib import closing
@@ -180,3 +181,62 @@ class EventTests(unittest.TestCase):
             self.assertEqual(client.get("/api/event").json()["records"]["weekly"], [])
         synthetic_workbook(self.workbook)
         self.assertTrue(import_workbook(self.db, self.workbook))
+
+    def test_partial_task_edit_preserves_an_intervening_completion(self):
+        import_workbook(self.db, self.workbook)
+        with TestClient(create_app(self.db)) as client:
+            for area in ("weekly", "post"):
+                record = client.get("/api/event").json()["records"][area][0]
+                url = f"/api/event/records/{area}/{record['id']}"
+                self.assertEqual(client.patch(url, json={"completed": True}).status_code, 200)
+
+                response = client.patch(url, json={"changes": {"notes": "Updated note"}})
+                self.assertEqual(response.status_code, 200)
+                updated = response.json()["records"][area][0]["data"]
+                self.assertEqual(updated, {**record["data"], "status": "Done", "notes": "Updated note"})
+
+                response = client.patch(url, json={"completed": False})
+                self.assertEqual(response.json()["records"][area][0]["data"]["status"], record["data"]["status"])
+                response = client.patch(url, json={"changes": {"notes": None}})
+                self.assertIsNone(response.json()["records"][area][0]["data"]["notes"])
+                self.assertEqual(client.patch(url, json={"changes": {"status": "Invalid"}}).status_code, 422)
+
+    def test_import_fills_missing_targets_without_replacing_existing_values(self):
+        with TestClient(create_app(self.db)) as client:
+            response = client.post("/api/event/records/targets", json={"paid_min": 30, "student_allocation": 0})
+            self.assertEqual(response.status_code, 201)
+            target_id = response.json()["records"]["targets"][0]["id"]
+
+        self.assertTrue(import_workbook(self.db, self.workbook))
+        self.assertFalse(import_workbook(self.db, self.workbook))
+        with TestClient(create_app(self.db)) as client:
+            event = client.get("/api/event").json()
+            self.assertEqual(event["records"]["targets"], [{
+                "id": target_id, "kind": "record", "data": {
+                    "attendees_min": 80, "attendees_stretch": 100, "student_allocation": 0,
+                    "paid_min": 30, "paid_stretch": 70,
+                },
+            }])
+            self.assertEqual(event["summary"]["attendance"]["remaining_paid"], 20)
+            response = client.patch(f"/api/event/records/targets/{target_id}", json={"changes": {"paid_min": 40}})
+            self.assertEqual(response.json()["summary"]["attendance"]["remaining_paid"], 30)
+
+    def test_upgrade_combines_duplicate_targets_from_an_earlier_import(self):
+        import_workbook(self.db, self.workbook)
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("DROP INDEX IF EXISTS event_one_target")
+            seeded_id, seeded = connection.execute(
+                "SELECT id, data FROM event_records WHERE area = 'targets'",
+            ).fetchone()
+            original = {"paid_min": 30, "paid_stretch": None, "student_allocation": None,
+                        "attendees_min": None, "attendees_stretch": None}
+            connection.execute(
+                "UPDATE event_records SET data = ? WHERE id = ?", (json.dumps(original), seeded_id),
+            )
+            connection.execute("INSERT INTO event_records (area, data) VALUES ('targets', ?)", (seeded,))
+
+        with TestClient(create_app(self.db)) as client:
+            records = client.get("/api/event").json()["records"]["targets"]
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0]["id"], seeded_id)
+            self.assertEqual(records[0]["data"], {**json.loads(seeded), "paid_min": 30})
