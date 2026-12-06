@@ -8,6 +8,8 @@ from fastapi import FastAPI, HTTPException, Response, status
 from fastapi import Path as PathParam
 from pydantic import BaseModel, StrictBool, StringConstraints
 
+from event import event_router, init_event
+
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "todos.sqlite3"
 TodoId = Annotated[int, PathParam(ge=1, le=2**63 - 1)]
 
@@ -37,6 +39,7 @@ def create_app(db_path: Path) -> FastAPI:
     async def lifespan(_: FastAPI):
         db_path.parent.mkdir(parents=True, exist_ok=True)
         with database() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS todos (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -44,9 +47,11 @@ def create_app(db_path: Path) -> FastAPI:
                     completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1))
                 )
             """)
+            init_event(connection)
         yield
 
-    app = FastAPI(title="Todo API", lifespan=lifespan)
+    app = FastAPI(title="Daylist API", lifespan=lifespan)
+    app.include_router(event_router(database))
 
     @app.get("/api/todos")
     def list_todos() -> list[Todo]:

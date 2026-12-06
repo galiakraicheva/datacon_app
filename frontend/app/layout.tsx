@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Daylist | Your todos",
-  description: "A simple personal todo list.",
+  title: "DataCon 2027 | Daylist",
+  description: "Planning workspace for DataCon 2027.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
